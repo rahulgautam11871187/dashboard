@@ -1,0 +1,324 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import {
+  LineChart,
+  Line,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  Legend,
+} from "recharts";
+
+type Row = {
+  date: string; // YYYY-MM-DD
+  requests: number;
+  tokensM: number; // tokens in millions
+  spendUSD: number;
+  blocks: number;
+  pii: number;
+  errors: number;
+  latencyMs: number;
+};
+
+function formatCompact(n: number) {
+  return new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(n);
+}
+
+function formatMoney(n: number) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(n);
+}
+
+function pct(n: number) {
+  return `${(n * 100).toFixed(2)}%`;
+}
+
+function generateDemoData(days = 30): Row[] {
+  const out: Row[] = [];
+  const today = new Date();
+  const start = new Date(today);
+  start.setDate(today.getDate() - (days - 1));
+
+  let baseReq = 65000;
+  let baseSpend = 7800;
+
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+
+    // Simple trend + seasonality + noise
+    const weekday = d.getDay(); // 0..6
+    const season = weekday === 0 || weekday === 6 ? 0.82 : 1.05;
+    const trend = 1 + i * 0.006;
+
+    const noise = 0.92 + Math.random() * 0.18;
+    const requests = Math.round(baseReq * season * trend * noise);
+
+    const tokensM = Math.round((requests * (6.5 + Math.random() * 2.5)) / 1000); // ~6.5k-9k tokens per req -> millions
+    const spendUSD = Math.round(baseSpend * season * trend * (0.9 + Math.random() * 0.25));
+
+    // Safety / quality signals
+    const blocks = Math.round(requests * (0.001 + Math.random() * 0.0008)); // 0.10%–0.18%
+    const pii = Math.round(requests * (0.00003 + Math.random() * 0.00003)); // 0.003%–0.006%
+    const errors = Math.round(requests * (0.006 + Math.random() * 0.004)); // 0.6%–1.0%
+    const latencyMs = Math.round(620 + Math.random() * 220 + i * 2);
+
+    // Add one “incident bump” for demo realism
+    const incidentDay = Math.floor(days * 0.73);
+    const blocksAdjusted = i === incidentDay ? Math.round(blocks * 2.8) : blocks;
+    const piiAdjusted = i === incidentDay ? Math.round(pii * 2.2) : pii;
+    const latencyAdjusted = i === incidentDay ? latencyMs + 180 : latencyMs;
+
+    out.push({
+      date: d.toISOString().slice(0, 10),
+      requests,
+      tokensM,
+      spendUSD,
+      blocks: blocksAdjusted,
+      pii: piiAdjusted,
+      errors,
+      latencyMs: latencyAdjusted,
+    });
+  }
+
+  return out;
+}
+
+function Card({
+  title,
+  value,
+  sub,
+}: {
+  title: string;
+  value: string;
+  sub?: string;
+}) {
+  return (
+    <div className="rounded-2xl border bg-white p-4 shadow-sm">
+      <div className="text-sm text-gray-500">{title}</div>
+      <div className="mt-2 text-2xl font-semibold text-gray-900">{value}</div>
+      {sub ? <div className="mt-1 text-xs text-gray-500">{sub}</div> : null}
+    </div>
+  );
+}
+
+export default function Page() {
+  const [range, setRange] = useState<"7d" | "30d">("30d");
+  const allData = useMemo(() => generateDemoData(30), []);
+  const data = useMemo(() => (range === "7d" ? allData.slice(-7) : allData), [allData, range]);
+
+  const totals = useMemo(() => {
+    const sum = data.reduce(
+      (acc, r) => {
+        acc.requests += r.requests;
+        acc.tokensM += r.tokensM;
+        acc.spendUSD += r.spendUSD;
+        acc.blocks += r.blocks;
+        acc.pii += r.pii;
+        acc.errors += r.errors;
+        acc.latencyMs += r.latencyMs;
+        return acc;
+      },
+      {
+        requests: 0,
+        tokensM: 0,
+        spendUSD: 0,
+        blocks: 0,
+        pii: 0,
+        errors: 0,
+        latencyMs: 0,
+      }
+    );
+
+    const days = data.length || 1;
+    const avgLatency = Math.round(sum.latencyMs / days);
+    const errorRate = sum.errors / Math.max(1, sum.requests);
+    const blockRate = sum.blocks / Math.max(1, sum.requests);
+    const piiRate = sum.pii / Math.max(1, sum.requests);
+    const costPer1kReq = sum.spendUSD / Math.max(1, sum.requests / 1000);
+
+    return { ...sum, avgLatency, errorRate, blockRate, piiRate, costPer1kReq };
+  }, [data]);
+
+  const lastUpdated = useMemo(() => {
+    const d = new Date();
+    return d.toLocaleString();
+  }, []);
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        {/* Header */}
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <div className="text-sm text-gray-500">AI Governance Dashboard</div>
+            <h1 className="text-2xl font-semibold text-gray-900">Overview</h1>
+            <div className="mt-1 text-xs text-gray-500">Last updated: {lastUpdated}</div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-xl border bg-white px-3 py-2 text-sm">
+              Date Range:&nbsp;
+              <select
+                className="ml-1 bg-transparent outline-none"
+                value={range}
+                onChange={(e) => setRange(e.target.value as "7d" | "30d")}
+              >
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+              </select>
+            </div>
+            <button className="rounded-xl border bg-white px-3 py-2 text-sm shadow-sm hover:bg-gray-50">
+              Export CSV
+            </button>
+          </div>
+        </div>
+
+        {/* KPI Tiles */}
+        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Card title="Total Requests" value={formatCompact(totals.requests)} sub={range === "7d" ? "7-day total" : "30-day total"} />
+          <Card title="Total Tokens" value={`${formatCompact(totals.tokensM)}M`} sub="Estimated tokens (M)" />
+          <Card title="Spend" value={formatMoney(totals.spendUSD)} sub="Estimated total" />
+          <Card title="Cost / 1K requests" value={formatMoney(totals.costPer1kReq)} sub="Blended across models" />
+
+          <Card title="Avg Latency" value={`${totals.avgLatency} ms`} sub="Daily average" />
+          <Card title="Error Rate" value={pct(totals.errorRate)} sub={`${formatCompact(totals.errors)} errors`} />
+          <Card title="Policy Blocks" value={`${formatCompact(totals.blocks)} (${pct(totals.blockRate)})`} sub="Guardrails blocked" />
+          <Card title="PII Events" value={`${formatCompact(totals.pii)} (${pct(totals.piiRate)})`} sub="Detections flagged" />
+        </div>
+
+        {/* Charts */}
+        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-2xl border bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-sm font-medium text-gray-900">Usage Trend</div>
+              <div className="text-xs text-gray-500">Requests & Tokens</div>
+            </div>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Legend />
+                  <Line type="monotone" dataKey="requests" name="Requests" dot={false} strokeWidth={2} />
+                  <Line type="monotone" dataKey="tokensM" name="Tokens (M)" dot={false} strokeWidth={2} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-sm font-medium text-gray-900">Spend Trend</div>
+              <div className="text-xs text-gray-500">USD per day</div>
+            </div>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Line type="monotone" dataKey="spendUSD" name="Spend (USD)" dot={false} strokeWidth={2} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border bg-white p-4 shadow-sm lg:col-span-2">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-sm font-medium text-gray-900">Safety Signals</div>
+              <div className="text-xs text-gray-500">Blocks (stacked) + PII line</div>
+            </div>
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+                  <YAxis tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Legend />
+                  <Area type="monotone" dataKey="blocks" name="Policy Blocks" stackId="1" strokeWidth={2} />
+                  <Line type="monotone" dataKey="pii" name="PII Events" dot={false} strokeWidth={2} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+
+        {/* Tables (demo) */}
+        <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="rounded-2xl border bg-white p-4 shadow-sm">
+            <div className="mb-3 text-sm font-medium text-gray-900">Top Apps by Spend (demo)</div>
+            <div className="overflow-hidden rounded-xl border">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-left text-gray-600">
+                  <tr>
+                    <th className="px-3 py-2">App</th>
+                    <th className="px-3 py-2">Team</th>
+                    <th className="px-3 py-2">Spend</th>
+                    <th className="px-3 py-2">Requests</th>
+                  </tr>
+                </thead>
+                <tbody className="text-gray-800">
+                  {[
+                    { app: "RFP Assist", team: "BA", spend: 41000, req: 260000 },
+                    { app: "SupportBot", team: "Care", spend: 29000, req: 390000 },
+                    { app: "CopilotX", team: "SalesOps", spend: 62000, req: 410000 },
+                  ]
+                    .sort((a, b) => b.spend - a.spend)
+                    .map((r) => (
+                      <tr key={r.app} className="border-t">
+                        <td className="px-3 py-2">{r.app}</td>
+                        <td className="px-3 py-2">{r.team}</td>
+                        <td className="px-3 py-2">{formatMoney(r.spend)}</td>
+                        <td className="px-3 py-2">{formatCompact(r.req)}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border bg-white p-4 shadow-sm">
+            <div className="mb-3 text-sm font-medium text-gray-900">Recent Alerts (demo)</div>
+            <div className="space-y-2">
+              {[
+                { sev: "High", msg: "SupportBot: PII spike (+2.2x) on Feb 19", detail: "Investigate new workflow / input source." },
+                { sev: "Med", msg: "RFP Assist: Block rate increased", detail: "More jailbreak-like prompts detected." },
+                { sev: "Low", msg: "CopilotX: Latency increased", detail: "Provider slowdown; watch error rate." },
+              ].map((a, idx) => (
+                <div key={idx} className="rounded-xl border bg-gray-50 p-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm font-medium text-gray-900">{a.msg}</div>
+                    <span className="rounded-full border bg-white px-2 py-0.5 text-xs text-gray-700">
+                      {a.sev}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-gray-600">{a.detail}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-8 text-xs text-gray-500">
+          Data sources (demo): gateway logs • policy engine • model registry
+        </div>
+      </div>
+    </div>
+  );
+}
